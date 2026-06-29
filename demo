@@ -1,0 +1,564 @@
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+#gc{width:100%;background:#000;display:flex;flex-direction:column;align-items:center;font-family:monospace;}
+#topbar{width:640px;max-width:100%;display:flex;justify-content:space-between;align-items:center;padding:6px 12px;background:#080808;border-bottom:2px solid #222;}
+#hplabel{color:#44ff88;font-size:12px;}
+#titlelabel{color:#aaa;font-size:11px;}
+#timerlabel{color:#ff4444;font-size:12px;font-weight:bold;}
+canvas{display:block;image-rendering:pixelated;width:640px;max-width:100%;height:auto;}
+#dbox{width:640px;max-width:100%;background:#0a0a0a;border-top:2px solid #333;padding:8px 14px;min-height:52px;}
+#dname{color:#ffcc44;font-size:10px;margin-bottom:2px;letter-spacing:1px;}
+#dtext{color:#ccc;font-size:11px;line-height:1.6;}
+#cbar{width:640px;max-width:100%;background:#060606;padding:4px 14px;display:flex;gap:16px;}
+#cbar span{color:#444;font-size:10px;}
+#stagebar{width:640px;max-width:100%;background:#060606;padding:3px 14px;border-top:1px solid #111;}
+#stagename{color:#666;font-size:10px;letter-spacing:2px;}
+</style>
+<div id="gc">
+  <div id="topbar">
+    <div id="hplabel">HP: ████████ 100</div>
+    <div id="titlelabel">THE SECRETS — DEMO</div>
+    <div id="timerlabel">⚠ ETA: 3:00</div>
+  </div>
+  <canvas id="c" width="640" height="320"></canvas>
+  <div id="dbox"><div id="dname">JEREMY</div><div id="dtext">*collapses through your door* Get the chip out. Kitchen knife — top right. They're already in the building.</div></div>
+  <div id="cbar"><span>WASD/ARROWS — move</span><span>E — interact</span><span>SPACE — attack</span><span>ESC — pause</span></div>
+  <div id="stagebar"><div id="stagename">STAGE 1 — THE APARTMENT</div></div>
+</div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+ctx.imageSmoothingEnabled=false;
+const W=640,H=320;
+
+const G={
+  stage:1,px:200,py:200,pdir:1,php:100,
+  inv:0,atkCD:0,atkAnim:0,frame:0,paused:false,
+  knifeHeld:false,chipHeld:false,chipOut:false,timer:180,
+  // jeremy follows player from stage 2 onward
+  jx:110,jy:195,jFollows:false,jdir:1,
+  jShootCD:0,jBullets:[],
+  blood:[],enemies:[],bullets:[],particles:[],
+  shake:0,flashAlpha:0,keys:{},gameOver:false,won:false,score:0,hintTimer:0,
+};
+
+for(let i=0;i<10;i++) G.blood.push({x:68+Math.random()*90,y:182+Math.random()*24,r:2+Math.random()*5});
+
+function say(name,text){document.getElementById('dname').textContent=name;document.getElementById('dtext').textContent=text;}
+function stageBar(t){document.getElementById('stagename').textContent=t;}
+function topRight(t,col){const el=document.getElementById('timerlabel');el.textContent=t;if(col)el.style.color=col;}
+function dist(ax,ay,bx,by){return Math.hypot(ax-bx,ay-by);}
+function addParts(x,y,col,n){for(let i=0;i<n;i++)G.particles.push({x,y,vx:(Math.random()-.5)*4,vy:(Math.random()-.5)*4,col,life:35+Math.random()*20,max:55});}
+
+document.addEventListener('keydown',e=>{
+  G.keys[e.key]=true;
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();
+  if(e.key==='e'||e.key==='E')doInteract();
+  if(e.key===' ')doAttack();
+  if(e.key==='Escape')G.paused=!G.paused;
+});
+document.addEventListener('keyup',e=>{G.keys[e.key]=false;});
+cv.setAttribute('tabindex','0');cv.addEventListener('click',()=>cv.focus());
+
+function doInteract(){
+  if(G.paused||G.gameOver||G.won)return;
+  if(G.stage===1){
+    const dk=dist(G.px,G.py,530,130);
+    const dj=dist(G.px,G.py,G.jx,G.jy);
+    const dd=dist(G.px,G.py,22,190);
+    if(dk<52&&!G.knifeHeld&&!G.chipOut){
+      G.knifeHeld=true;
+      say('JEREMY','Good. Now get to me — left shoulder blade. Cut it out. Don\'t stop.');
+    } else if(dj<42&&G.knifeHeld&&!G.chipOut){
+      G.chipOut=true;G.chipHeld=true;G.knifeHeld=false;
+      for(let i=0;i<8;i++)G.blood.push({x:G.jx+Math.random()*22-11,y:G.jy+Math.random()*10,r:2+Math.random()*4});
+      addParts(G.jx,G.jy,'#8b0000',14);
+      say('JEREMY','*exhales* ...it\'s out. Everything they did is on that chip. Door — now. I\'m right behind you.');
+    } else if(dd<42&&G.chipHeld){
+      goStage2();
+    } else {
+      if(!G.knifeHeld&&!G.chipOut) say('YOU','I need the knife first — kitchen, top right.');
+      else if(G.knifeHeld&&!G.chipOut&&dj>42) say('JEREMY','Over here! Hurry!');
+      else if(G.chipHeld&&dd>42) say('YOU','The door — I need to get to the door.');
+    }
+  }
+}
+
+function doAttack(){
+  if(G.paused||G.gameOver||G.won||G.stage===1)return;
+  if(G.atkCD>0)return;
+  G.atkCD=22;G.atkAnim=10;G.shake=4;
+  G.enemies.forEach(en=>{
+    if(!en.dead&&dist(G.px,G.py,en.x,en.y)<50){
+      en.hp-=30;addParts(en.x,en.y,'#ff4422',8);
+      if(en.hp<=0){en.dead=true;G.score+=100;addParts(en.x,en.y,'#ff8800',12);}
+    }
+  });
+}
+
+function goStage2(){
+  G.stage=2;G.px=60;G.py=190;
+  G.jx=90;G.jy=195;G.jFollows=true;
+  G.enemies=[];G.bullets=[];G.jBullets=[];
+  spawnEnemies(2);
+  stageBar('STAGE 2 — THE STREETS');
+  topRight('STREETS','#aaa');
+  say('JEREMY','*pulls himself up* I\'m coming with you. I can still fight. *grips a gun* Let\'s go.');
+}
+
+function goStage(n){
+  G.stage=n;G.px=60;G.py=190;
+  G.jx=90;G.jy=195;
+  G.enemies=[];G.bullets=[];G.jBullets=[];
+  spawnEnemies(n);
+  const names={3:'STAGE 3 — FLOOR 1',4:'STAGE 4 — FLOOR 2',5:'STAGE 5 — FLOOR 3'};
+  stageBar(names[n]||'WHITE HOUSE');
+  topRight(`FLOOR ${n-2}`,'#aaa');
+  const lines={
+    3:'These people... they were the protesters. 2036. The ones who just vanished.',
+    4:'*loads gun* Whatever they did here it wasn\'t science. It was punishment.',
+    5:'Floor 35. One more. Don\'t look at their faces. Just keep moving.',
+  };
+  if(lines[n])say('JEREMY',lines[n]);
+}
+
+function spawnEnemies(stage){
+  const configs={
+    2:[{t:'soldier'},{t:'soldier'},{t:'drone'},{t:'soldier'}],
+    3:[{t:'mutant'},{t:'mutant'},{t:'halfrobot'}],
+    4:[{t:'mutant'},{t:'halfrobot'},{t:'halfrobot'},{t:'mutant'}],
+    5:[{t:'zombie'},{t:'halfrobot'},{t:'mutant'},{t:'zombie'},{t:'halfrobot'}],
+  };
+  (configs[stage]||[{t:'mutant'}]).forEach((c,i)=>{
+    G.enemies.push({
+      x:220+i*90+Math.random()*25,y:85+Math.random()*165,
+      hp:stage===2?40:28+stage*10,maxHp:stage===2?40:28+stage*10,
+      dead:false,type:c.t,
+      spd:stage===2?0.5:0.38+stage*0.07,
+      dir:-1,mt:Math.random()*100,at:70+Math.random()*40,px:220+i*90,
+    });
+  });
+}
+
+// Jeremy AI — follows player, shoots nearest enemy
+function updateJeremy(){
+  if(!G.jFollows||G.stage===1)return;
+  // follow player at a distance
+  const dx=G.px-G.jx,dy=G.py-G.jy,d=Math.hypot(dx,dy);
+  if(d>45){G.jx+=dx/d*1.3;G.jy+=dy/d*1.3;}
+  if(dx!==0)G.jdir=dx>0?1:-1;
+  G.jx=Math.max(25,Math.min(610,G.jx));
+  G.jy=Math.max(70,Math.min(295,G.jy));
+
+  // shoot nearest living enemy
+  G.jShootCD--;
+  const alive=G.enemies.filter(e=>!e.dead);
+  if(alive.length>0&&G.jShootCD<=0){
+    // find closest
+    let closest=null,bestD=9999;
+    alive.forEach(en=>{const d=dist(G.jx,G.jy,en.x,en.y);if(d<bestD){bestD=d;closest=en;}});
+    if(closest&&bestD<220){
+      G.jShootCD=38;
+      const ang=Math.atan2(closest.y-G.jy,closest.x-G.jx);
+      G.jBullets.push({x:G.jx,y:G.jy,vx:Math.cos(ang)*5,vy:Math.sin(ang)*5,target:closest,life:60});
+      addParts(G.jx,G.jy,'#ffcc44',3);
+    }
+  }
+
+  // update jeremy's bullets
+  G.jBullets.forEach(b=>{b.x+=b.vx;b.y+=b.vy;b.life--;});
+  G.jBullets=G.jBullets.filter(b=>b.life>0&&b.x>0&&b.x<W&&b.y>60&&b.y<H);
+  G.jBullets.forEach(b=>{
+    G.enemies.forEach(en=>{
+      if(!en.dead&&dist(b.x,b.y,en.x,en.y)<16){
+        b.life=0;en.hp-=22;addParts(en.x,en.y,'#ffaa00',5);
+        if(en.hp<=0){en.dead=true;G.score+=100;addParts(en.x,en.y,'#ff8800',10);}
+      }
+    });
+  });
+}
+
+function updateEnemies(){
+  G.enemies.forEach(en=>{
+    if(en.dead)return;
+    en.mt--;
+    if(en.mt<=0){en.mt=55+Math.random()*65;en.dir*=-1;}
+    // target player
+    const dx=G.px-en.x,dy=G.py-en.y,d=Math.hypot(dx,dy);
+    if(d<140&&d>5){en.x+=dx/d*en.spd;en.y+=dy/d*en.spd;en.dir=dx>0?1:-1;}
+    else{en.x+=en.dir*en.spd*0.4;if(Math.abs(en.x-en.px)>85)en.dir*=-1;}
+    en.at--;
+    if(en.at<=0&&d<32){
+      en.at=90;
+      // Jeremy blocks — damage is halved if jeremy is close
+      const jNear=dist(G.jx,G.jy,en.x,en.y)<80;
+      const dmg=jNear?4:9;
+      if(G.inv<=0){G.php-=dmg;G.inv=55;G.shake=4;addParts(G.px,G.py,'#ff2200',5);updateHp();}
+    }
+    if(G.php<=0){G.gameOver=true;say('SYSTEM','You fell. The chip, the truth — gone.');}
+  });
+  // drone bullets
+  if(G.stage===2){
+    G.enemies.filter(e=>!e.dead&&e.type==='drone'&&G.frame%80===0).forEach(en=>{
+      const ang=Math.atan2(G.py-en.y,G.px-en.x);
+      G.bullets.push({x:en.x,y:en.y,vx:Math.cos(ang)*2.8,vy:Math.sin(ang)*2.8});
+    });
+  }
+  G.bullets.forEach(b=>{b.x+=b.vx;b.y+=b.vy;});
+  G.bullets=G.bullets.filter(b=>b.x>0&&b.x<W&&b.y>60&&b.y<H);
+  G.bullets.forEach(b=>{
+    if(dist(G.px,G.py,b.x,b.y)<14&&G.inv<=0){
+      b.dead=true;G.php-=8;G.inv=55;G.shake=5;updateHp();addParts(G.px,G.py,'#ff2200',5);
+    }
+  });
+  G.bullets=G.bullets.filter(b=>!b.dead);
+  const alive=G.enemies.filter(e=>!e.dead);
+  if(alive.length===0&&G.frame%240===1) say('YOU','Clear! Exit is on the right — keep moving.');
+  if(alive.length===0&&G.px>600){
+    if(G.stage===2)goStage(3);
+    else if(G.stage===3)goStage(4);
+    else if(G.stage===4)goStage(5);
+    else if(G.stage===5)triggerWin();
+  }
+}
+
+function triggerWin(){G.won=true;}
+
+function updateHp(){
+  const p=Math.max(0,G.php);
+  const b=Math.ceil(p/12.5);
+  document.getElementById('hplabel').textContent=`HP: ${'█'.repeat(b)}${'░'.repeat(8-b)} ${p}`;
+  document.getElementById('hplabel').style.color=p>50?'#44ff88':p>25?'#ffaa22':'#ff3333';
+}
+
+function update(){
+  if(G.paused||G.gameOver||G.won)return;
+  G.frame++;
+  if(G.inv>0)G.inv--;
+  if(G.atkCD>0)G.atkCD--;
+  if(G.atkAnim>0)G.atkAnim--;
+  if(G.shake>0)G.shake--;
+  if(G.flashAlpha>0)G.flashAlpha-=0.03;
+  G.particles=G.particles.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=0.1;p.life--;return p.life>0;});
+  const spd=1.8;let dx=0,dy=0;
+  if(G.keys['ArrowLeft']||G.keys['a']||G.keys['A']){dx=-spd;G.pdir=-1;}
+  if(G.keys['ArrowRight']||G.keys['d']||G.keys['D']){dx=spd;G.pdir=1;}
+  if(G.keys['ArrowUp']||G.keys['w']||G.keys['W'])dy=-spd;
+  if(G.keys['ArrowDown']||G.keys['s']||G.keys['S'])dy=spd;
+  const nx=G.px+dx,ny=G.py+dy;
+  if(nx>24&&nx<618)G.px=nx;
+  if(ny>68&&ny<298)G.py=ny;
+  if(G.stage===1){
+    G.timer-=1/60;
+    if(G.timer<=0){G.gameOver=true;say('SYSTEM','Captured. In the background, you can see hospital lights.');}
+    const m=Math.floor(G.timer/60),s=Math.floor(G.timer%60);
+    topRight(`⚠ ETA: ${m}:${s.toString().padStart(2,'0')}`,G.timer<30?'#ff2222':G.timer<60?'#ff8800':'#ff4444');
+  } else {
+    updateJeremy();
+    updateEnemies();
+  }
+  G.hintTimer++;
+  if(G.hintTimer>380){G.hintTimer=0;autoHint();}
+}
+
+function autoHint(){
+  if(G.stage===1){
+    if(!G.knifeHeld&&!G.chipOut) say('SYSTEM','[ Kitchen — top right. Press E near the counter. ]');
+    else if(G.knifeHeld&&!G.chipOut) say('JEREMY','Get to me! Left shoulder!');
+    else if(G.chipHeld) say('SYSTEM','[ Door is on the left wall. Press E. ]');
+  } else {
+    const alive=G.enemies.filter(e=>!e.dead).length;
+    if(alive>0) say('JEREMY','SPACE to punch! I\'ll cover you with the gun!');
+    else say('YOU','Exit — right side. Walk to it.');
+  }
+}
+
+// ── DRAW ──────────────────────────────────────────────────────────────────
+function draw(){
+  ctx.save();
+  if(G.shake>0)ctx.translate((Math.random()-.5)*G.shake,(Math.random()-.5)*G.shake);
+  if(G.stage===1)drawApartment();
+  else if(G.stage===2)drawStreets();
+  else drawFloor();
+  drawParticles();
+  if(G.stage>1)drawEnemySprites();
+  if(G.stage===1)drawJeremyFloor();
+  else drawJeremyFollow();
+  drawPlayer();
+  drawHUD();
+  ctx.restore();
+  if(G.won)drawWinScreen();
+  else if(G.gameOver)drawDeadScreen();
+  else if(G.paused)drawPauseScreen();
+  if(G.flashAlpha>0){ctx.fillStyle=`rgba(255,255,255,${G.flashAlpha})`;ctx.fillRect(0,0,W,H);}
+}
+
+function drawApartment(){
+  for(let x=20;x<620;x+=32)for(let y=60;y<315;y+=32){
+    ctx.fillStyle=(Math.floor(x/32+y/32))%2===0?'#1a1410':'#1e1812';ctx.fillRect(x,y,32,32);
+  }
+  ctx.fillStyle='#2a2520';ctx.fillRect(20,20,600,44);
+  ctx.fillStyle='#3a3530';ctx.fillRect(20,18,600,6);
+  ctx.fillStyle='#151210';ctx.fillRect(20,60,600,4);
+  ctx.fillStyle='#2a2520';ctx.fillRect(20,20,8,295);ctx.fillRect(612,20,8,295);ctx.fillRect(20,310,600,8);
+  [[200,25],[380,25]].forEach(([wx,wy])=>{
+    const g=Math.sin(G.frame*.02)*.08+.12;
+    ctx.fillStyle=`rgba(255,130,40,${g})`;ctx.fillRect(wx,wy,60,30);
+    ctx.fillStyle='#1a2a3a';ctx.fillRect(wx,wy,60,30);
+    ctx.fillStyle='#2a4a6a';ctx.fillRect(wx+3,wy+3,25,24);ctx.fillRect(wx+32,wy+3,25,24);
+    ctx.strokeStyle='#555';ctx.lineWidth=1;ctx.strokeRect(wx,wy,60,30);
+  });
+  ctx.fillStyle='#6a5040';ctx.fillRect(20,158,14,60);
+  ctx.fillStyle=G.chipHeld?'#2a1808':'#4a3020';ctx.fillRect(22,160,10,55);
+  ctx.fillStyle='#777';ctx.fillRect(29,186,3,3);
+  ctx.fillStyle='#3a2a1a';ctx.fillRect(100,215,160,55);
+  ctx.fillStyle='#4a3a2a';ctx.fillRect(105,235,150,30);
+  ctx.fillStyle='#1a1008';ctx.fillRect(100,215,8,55);ctx.fillRect(252,215,8,55);
+  ctx.fillStyle='#1a1008';ctx.fillRect(200,270,70,35);ctx.fillStyle='#2a1a0a';ctx.fillRect(200,265,70,12);
+  const lg=Math.sin(G.frame*.03)*.04+.1;
+  ctx.fillStyle=`rgba(255,240,150,${lg})`;ctx.beginPath();ctx.ellipse(336,65,42,20,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#5a4a2a';ctx.fillRect(330,65,12,3);ctx.fillRect(334,68,4,12);
+  ctx.fillStyle='#2a2010';ctx.fillRect(480,65,130,90);
+  ctx.fillStyle='#1a1005';ctx.fillRect(482,67,126,86);
+  ctx.fillStyle='#3a2810';ctx.fillRect(484,69,122,18);
+  ctx.fillStyle='#555';ctx.fillRect(500,75,22,4);ctx.fillRect(530,75,22,4);
+  if(!G.knifeHeld&&!G.chipOut){ctx.fillStyle='#c0c0c0';ctx.fillRect(502,77,14,2);ctx.fillStyle='#8b4513';ctx.fillRect(516,76,5,4);}
+  G.blood.forEach(p=>{
+    ctx.fillStyle='#5a0000';ctx.beginPath();ctx.ellipse(p.x+1,p.y+1,p.r*1.3,p.r*.6,.3,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#8b0000';ctx.beginPath();ctx.ellipse(p.x,p.y,p.r*1.2,p.r*.5,.3,0,Math.PI*2);ctx.fill();
+  });
+  if(dist(G.px,G.py,530,130)<52&&!G.knifeHeld&&!G.chipOut)drawPrompt(530,98,'[E] Take knife');
+  if(dist(G.px,G.py,G.jx,G.jy)<42&&G.knifeHeld&&!G.chipOut)drawPrompt(G.jx,G.jy-32,'[E] Remove chip');
+  if(dist(G.px,G.py,22,190)<42&&G.chipHeld)drawPrompt(30,150,'[E] ESCAPE →');
+}
+
+function drawStreets(){
+  ctx.fillStyle='#080810';ctx.fillRect(0,0,W,H);
+  [[0,50,75,200],[85,35,65,215],[158,55,95,205],[262,42,88,208],[358,48,85,212],[452,38,105,202],[566,44,74,206]].forEach(([bx,by,bw,bh])=>{
+    ctx.fillStyle='#0e0e16';ctx.fillRect(bx,by,bw,bh);
+    for(let wx=bx+6;wx<bx+bw-6;wx+=14)for(let wy=by+8;wy<by+bh-16;wy+=18){
+      ctx.fillStyle=Math.random()>.75?'#ffee66':'#181820';ctx.fillRect(wx,wy,8,9);
+    }
+  });
+  ctx.fillStyle='#ddeeff';ctx.beginPath();ctx.arc(580,50,14,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#080810';ctx.beginPath();ctx.arc(587,46,12,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#181818';ctx.fillRect(0,245,W,75);
+  ctx.fillStyle='#282828';ctx.fillRect(0,243,W,4);
+  for(let x=0;x<W;x+=56){ctx.fillStyle='#363636';ctx.fillRect(x,260,36,4);}
+  ctx.fillStyle='#222220';ctx.fillRect(0,215,W,30);
+  [110,310,510].forEach(lx=>{
+    ctx.fillStyle='#3a3a3a';ctx.fillRect(lx,120,4,90);ctx.fillRect(lx-12,118,28,6);
+    const fl=Math.sin(G.frame*.04+lx)>.85?.04:.18;
+    ctx.fillStyle=`rgba(255,235,160,${fl})`;ctx.beginPath();ctx.ellipse(lx+2,120,32,16,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#ffe090';ctx.fillRect(lx-12,118,28,6);
+  });
+  [[155,202],[344,198],[438,207]].forEach(([bx,by])=>{
+    ctx.fillStyle='#5a4020';ctx.fillRect(bx,by,32,12);
+    ctx.fillStyle='#ff8800';ctx.fillRect(bx,by,9,12);ctx.fillRect(bx+15,by,9,12);
+  });
+  ctx.fillStyle='#224422';ctx.fillRect(612,155,8,90);
+  ctx.fillStyle='#33aa33';ctx.fillRect(614,157,4,86);
+  if(G.enemies.filter(e=>!e.dead).length===0){ctx.fillStyle='#44ff44';ctx.font='9px monospace';ctx.fillText('▶',606,200);drawPrompt(610,148,'→ GO');}
+  G.bullets.forEach(b=>{ctx.fillStyle='#ff3300';ctx.fillRect(b.x-3,b.y-3,6,6);ctx.fillStyle='#ff8800';ctx.fillRect(b.x-1,b.y-1,2,2);});
+}
+
+function drawFloor(){
+  const f=G.stage-2;
+  const r=Math.max(10,22-f*4),g=Math.max(8,18-f*3),bl=Math.max(6,14-f*2);
+  ctx.fillStyle=`rgb(${r},${g},${bl})`;ctx.fillRect(0,0,W,H);
+  for(let x=20;x<620;x+=32)for(let y=60;y<315;y+=32){
+    ctx.fillStyle=(Math.floor(x/32+y/32))%2===0?`rgb(${r+4},${g+2},${bl+2})`:`rgb(${r+2},${g},${bl})`;ctx.fillRect(x,y,32,32);
+  }
+  const wr=Math.max(28,42-f*4);
+  ctx.fillStyle=`rgb(${wr},${wr-4},${wr-6})`;ctx.fillRect(20,20,600,44);ctx.fillRect(20,20,8,295);ctx.fillRect(612,20,8,295);ctx.fillRect(20,310,600,8);
+  ctx.fillStyle=`rgb(${wr+12},${wr+8},${wr+6})`;ctx.fillRect(20,18,600,6);
+  ctx.fillStyle=`rgb(${wr-8},${wr-10},${wr-12})`;ctx.fillRect(20,60,600,4);
+  [80,210,340,470,570].forEach(cx=>{ctx.fillStyle=`rgb(${wr-4},${wr-6},${wr-8})`;ctx.fillRect(cx-9,22,18,42);ctx.fillStyle=`rgb(${wr+6},${wr+4},${wr+2})`;ctx.fillRect(cx-7,22,14,5);});
+  const floorColors=['','','#668866','#886644','#884444'];
+  ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(255,28,130,22);
+  ctx.fillStyle=floorColors[G.stage]||'#666';ctx.font='10px monospace';ctx.fillText(`WHITE HOUSE — FLOOR ${f}`,260,43);
+  [140,320,500].forEach(lx=>{const fl=Math.sin(G.frame*.12+lx)>.8?.03:.12;ctx.fillStyle=`rgba(180,200,255,${fl})`;ctx.fillRect(lx-22,60,44,5);});
+  [90,250,420,540].forEach(sx=>{ctx.fillStyle=`rgba(80,0,0,${.2+f*.06})`;ctx.fillRect(sx,62,16,12);});
+  ctx.fillStyle='#1a2a1a';ctx.fillRect(608,152,12,70);
+  if(G.enemies.filter(e=>!e.dead).length===0){ctx.fillStyle='#33aa33';ctx.fillRect(609,154,10,66);drawPrompt(612,144,'→ NEXT');}
+}
+
+function drawEnemySprites(){
+  G.enemies.forEach(en=>{
+    const x=Math.floor(en.x),y=Math.floor(en.y);
+    if(en.dead){ctx.fillStyle='rgba(70,0,0,0.55)';ctx.beginPath();ctx.ellipse(x,y+8,13,4,0,0,Math.PI*2);ctx.fill();return;}
+    if(en.hp<en.maxHp){const p=en.hp/en.maxHp;ctx.fillStyle='#330000';ctx.fillRect(x-14,y-23,28,4);ctx.fillStyle=p>.5?'#ff3300':'#ff6600';ctx.fillRect(x-14,y-23,28*p,4);}
+    const t=en.type;
+    if(t==='soldier'){
+      ctx.fillStyle='#334422';ctx.fillRect(x-4,y-12,8,9);ctx.fillStyle='#445533';ctx.fillRect(x-3,y-11,6,7);
+      ctx.fillStyle='#223311';ctx.fillRect(x-4,y-17,8,6);ctx.fillStyle='#c8a882';ctx.fillRect(x-2,y-21,4,5);
+      ctx.fillStyle='#334422';ctx.fillRect(en.dir>0?x+4:x-8,y-11,4,7);ctx.fillStyle='#888';ctx.fillRect(en.dir>0?x+7:x-9,y-10,3,2);
+      ctx.fillStyle='#1a1a18';ctx.fillRect(x-2,y-3,2,6);ctx.fillRect(x+1,y-3,2,6);ctx.fillStyle='#111';ctx.fillRect(x-2,y-20,2,2);ctx.fillRect(x+1,y-20,2,2);
+    } else if(t==='mutant'){
+      const mc=['#7a3030','#2a7a3a','#5a2a7a'][Math.floor((en.x+en.y)/120)%3];
+      ctx.fillStyle=mc;ctx.fillRect(x-5,y-14,10,10);ctx.fillStyle='#c0906a';ctx.fillRect(x-3,y-21,6,8);
+      ctx.fillStyle=mc;ctx.fillRect(x-8,y-12,4,9);ctx.fillRect(x+4,y-12,4,9);
+      ctx.fillStyle='#2a1a1a';ctx.fillRect(x-2,y-4,3,8);ctx.fillRect(x+1,y-4,3,8);
+      ctx.fillStyle='#ff5555';ctx.fillRect(en.dir>0?x+5:x-7,y-19,3,6);ctx.fillStyle='#ff2222';ctx.fillRect(x-2,y-20,1,2);ctx.fillRect(x+2,y-20,1,2);
+    } else if(t==='halfrobot'){
+      ctx.fillStyle='#777';ctx.fillRect(x-5,y-14,10,10);ctx.fillStyle='#c0906a';ctx.fillRect(x-3,y-21,3,8);
+      ctx.fillStyle='#999';ctx.fillRect(x,y-21,3,8);ctx.fillStyle='#555';ctx.fillRect(x-7,y-12,4,9);
+      ctx.fillStyle='#c0906a';ctx.fillRect(x+3,y-12,4,9);ctx.fillStyle='#333';ctx.fillRect(x-2,y-4,3,8);ctx.fillRect(x+1,y-4,3,8);
+      const led=G.frame%18<9?'#ff1100':'#990a00';ctx.fillStyle=led;ctx.fillRect(x,y-19,2,2);ctx.fillStyle='#444';ctx.fillRect(x-4,y-13,8,3);
+    } else if(t==='zombie'){
+      ctx.fillStyle='#3a4828';ctx.fillRect(x-5,y-14,10,10);ctx.fillStyle='#b09868';ctx.fillRect(x-3,y-22,6,9);
+      ctx.fillStyle='#2a3818';ctx.fillRect(x-8,y-12,4,10);ctx.fillRect(x+4,y-12,4,10);
+      ctx.fillStyle='#2a2a1a';ctx.fillRect(x-2,y-4,3,9);ctx.fillRect(x+1,y-4,3,9);
+      ctx.fillStyle='rgba(100,0,0,0.7)';ctx.fillRect(x-3,y-21,6,4);ctx.fillStyle='#ffaa00';ctx.fillRect(x-2,y-20,1,2);ctx.fillRect(x+2,y-20,1,2);
+    } else if(t==='drone'){
+      const hv=Math.sin(G.frame*.1+en.x)*.4|0;
+      ctx.fillStyle='#3a4a5a';ctx.fillRect(x-9,y-8+hv,18,8);ctx.fillStyle='#5a6a7a';ctx.fillRect(x-7,y-6+hv,14,5);
+      ctx.fillStyle='#ff1100';ctx.fillRect(x-1,y-4+hv,2,2);
+      ctx.fillStyle='rgba(60,80,200,0.25)';ctx.beginPath();ctx.arc(x,y+hv,22,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#2a3a4a';ctx.fillRect(x-12,y-4+hv,4,3);ctx.fillRect(x+8,y-4+hv,4,3);
+    }
+  });
+  // jeremy's bullets
+  G.jBullets.forEach(b=>{
+    ctx.fillStyle='#ffdd44';ctx.fillRect(b.x-3,b.y-2,6,4);
+    ctx.fillStyle='#fff';ctx.fillRect(b.x-1,b.y-1,2,2);
+  });
+}
+
+function drawJeremyFloor(){
+  // Jeremy lying on floor in stage 1
+  const x=Math.floor(G.jx),y=Math.floor(G.jy);
+  ctx.fillStyle='rgba(90,0,0,0.45)';ctx.beginPath();ctx.ellipse(x+6,y+7,16,5,.3,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#c8a882';ctx.fillRect(x-3,y-14,6,5);
+  ctx.fillStyle='#2a4a2a';ctx.fillRect(x-4,y-9,8,7);
+  ctx.fillStyle='#c8a882';ctx.fillRect(x-6,y-8,2,5);ctx.fillRect(x+4,y-8,2,5);
+  ctx.fillStyle='#8a6040';ctx.fillRect(x-3,y-2,3,7);
+  ctx.fillStyle='#8b0000';ctx.fillRect(x+1,y-2,5,4);
+  ctx.fillStyle='#333';ctx.fillRect(x-2,y-13,1,1);ctx.fillRect(x+1,y-13,1,1);
+}
+
+function drawJeremyFollow(){
+  // Jeremy standing/hopping beside player from stage 2
+  const x=Math.floor(G.jx),y=Math.floor(G.jy);
+  const bob=Math.sin(G.frame*.22)*1;
+  // shadow
+  ctx.fillStyle='rgba(0,0,0,0.22)';ctx.beginPath();ctx.ellipse(x,y+5,9,3,0,0,Math.PI*2);ctx.fill();
+  // one leg (missing the other)
+  ctx.fillStyle='#5a4030';ctx.fillRect(x-3,y-2+bob,3,8);
+  // stump
+  ctx.fillStyle='#8b0000';ctx.fillRect(x+1,y+2+bob,4,4);
+  // body
+  ctx.fillStyle='#2a4a2a';ctx.fillRect(x-4,y-10+bob,8,9);
+  // gun arm
+  ctx.fillStyle='#c8a882';ctx.fillRect(G.jdir>0?x+4:x-9,y-9+bob,5,3);
+  ctx.fillStyle='#888';ctx.fillRect(G.jdir>0?x+9:x-12,y-9+bob,6,2);
+  // other arm
+  ctx.fillStyle='#c8a882';ctx.fillRect(G.jdir>0?x-6:x+4,y-9+bob,2,5);
+  // head
+  ctx.fillStyle='#c8a882';ctx.fillRect(x-3,y-17+bob,6,7);
+  ctx.fillStyle='#222';ctx.fillRect(G.jdir>0?x+1:x-3,y-15+bob,2,2);
+  // muzzle flash when shooting
+  if(G.jShootCD>32){
+    const fx=G.jdir>0?x+15:x-15;
+    ctx.fillStyle='rgba(255,220,80,0.8)';ctx.beginPath();ctx.arc(fx,y-9+bob,4,0,Math.PI*2);ctx.fill();
+  }
+  // name tag
+  ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(x-14,y-28+bob,28,10);
+  ctx.fillStyle='#ffcc44';ctx.font='8px monospace';ctx.textAlign='center';ctx.fillText('JEREMY',x,y-20+bob);ctx.textAlign='left';
+}
+
+function drawPlayer(){
+  const x=Math.floor(G.px),y=Math.floor(G.py);
+  const mv=Object.values(G.keys).some(v=>v);
+  const bob=Math.sin(G.frame*.28)*(mv?1.5:0);
+  if(G.inv>0&&G.frame%6<3)return;
+  ctx.fillStyle='rgba(0,0,0,0.25)';ctx.beginPath();ctx.ellipse(x,y+5,9,3,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#1a1a44';ctx.fillRect(x-3,y-2+bob,3,7);ctx.fillRect(x+1,y-2+bob,3,7);
+  ctx.fillStyle='#2a2a6a';ctx.fillRect(x-4,y-10+bob,8,9);
+  if(G.atkAnim>0){
+    ctx.fillStyle='#d4b896';ctx.fillRect(G.pdir>0?x+4:x-9,y-12+bob,5,4);
+    ctx.fillStyle='#bbb';ctx.fillRect(G.pdir>0?x+9:x-11,y-12+bob,5,2);
+  } else {
+    ctx.fillStyle='#d4b896';ctx.fillRect(x-6,y-9+bob,2,6);ctx.fillRect(x+4,y-9+bob,2,6);
+  }
+  ctx.fillStyle='#d4b896';ctx.fillRect(x-3,y-17+bob,6,7);
+  ctx.fillStyle='#222';ctx.fillRect(G.pdir>0?x+1:x-3,y-15+bob,2,2);
+  if(G.chipHeld){const p=Math.sin(G.frame*.1)*.3+.7;ctx.fillStyle=`rgba(64,255,128,${p})`;ctx.fillRect(x-2,y-21+bob,4,3);}
+}
+
+function drawParticles(){
+  G.particles.forEach(p=>{ctx.globalAlpha=p.life/p.max;ctx.fillStyle=p.col;ctx.fillRect(p.x-2,p.y-2,4,4);});
+  ctx.globalAlpha=1;
+}
+
+function drawPrompt(x,y,text){
+  const w=text.length*6+12;
+  ctx.fillStyle='rgba(0,0,0,0.85)';ctx.fillRect(x-w/2,y-10,w,14);
+  ctx.strokeStyle='#555';ctx.lineWidth=1;ctx.strokeRect(x-w/2,y-10,w,14);
+  ctx.fillStyle='#ffcc44';ctx.font='9px monospace';ctx.fillText(text,x-w/2+6,y+1);
+}
+
+function drawHUD(){
+  // objectives top left
+  ctx.fillStyle='rgba(0,0,0,0.65)';ctx.fillRect(24,68,148,90);
+  ctx.strokeStyle='#2a2a2a';ctx.lineWidth=1;ctx.strokeRect(24,68,148,90);
+  ctx.fillStyle='#555';ctx.font='9px monospace';ctx.fillText('OBJECTIVES',36,82);
+  const tasks=[
+    {done:G.chipOut||G.stage>1,label:'extract the chip'},
+    {done:G.stage>1,label:'escape apartment'},
+    {done:G.stage>2,label:'cross the streets'},
+    {done:G.stage>3,label:'floor 1 cleared'},
+    {done:G.stage>4,label:'floor 2 cleared'},
+    {done:G.won,label:'floor 3 cleared'},
+  ];
+  tasks.forEach((t,i)=>{
+    ctx.fillStyle=t.done?'#44ff44':'#ff4444';
+    ctx.fillText((t.done?'✓ ':'○ ')+t.label,36,96+i*12);
+  });
+  // jeremy status top right
+  if(G.stage>1){
+    ctx.fillStyle='rgba(0,0,0,0.55)';ctx.fillRect(W-130,68,118,32);
+    ctx.strokeStyle='#2a2a2a';ctx.strokeRect(W-130,68,118,32);
+    ctx.fillStyle='#ffcc44';ctx.font='9px monospace';ctx.fillText('JEREMY — ARMED',W-120,82);
+    ctx.fillStyle='#44ff88';ctx.fillText('covering fire ✓',W-120,94);
+  }
+}
+
+function drawWinScreen(){
+  ctx.fillStyle='rgba(0,0,0,0.95)';ctx.fillRect(0,0,W,H);
+  const fl=Math.sin(G.frame*.06)*.04;
+  ctx.fillStyle=`rgba(255,200,100,${fl})`;ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center';
+  ctx.fillStyle='#555';ctx.font='11px monospace';ctx.fillText('you reach the elevator on floor 35.',W/2,H/2-80);
+  ctx.fillStyle='#444';ctx.fillText('floor 36 is up there. the president is up there.',W/2,H/2-62);
+  ctx.fillStyle='#333';ctx.fillText('jeremy reloads. looks at you.',W/2,H/2-44);
+  ctx.fillStyle='#777';ctx.font='12px monospace';ctx.fillText('"whatever happens next..."',W/2,H/2-18);
+  ctx.fillStyle='#888';ctx.fillText('"...we finish this together."',W/2,H/2);
+  ctx.fillStyle='#ffcc44';ctx.font='bold 22px monospace';ctx.fillText('THE SECRETS',W/2,H/2+40);
+  const pulse=Math.sin(G.frame*.08)*.15+.6;
+  ctx.fillStyle=`rgba(200,180,100,${pulse})`;ctx.font='13px monospace';
+  ctx.fillText('full game coming soon',W/2,H/2+64);
+  ctx.fillStyle='#333';ctx.font='10px monospace';ctx.fillText(`demo score: ${G.score}`,W/2,H/2+84);
+  ctx.textAlign='left';
+}
+
+function drawDeadScreen(){
+  ctx.fillStyle='rgba(0,0,0,0.9)';ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center';
+  ctx.fillStyle='#ff2222';ctx.font='bold 24px monospace';ctx.fillText('CAPTURED',W/2,H/2-40);
+  ctx.fillStyle='#666';ctx.font='10px monospace';ctx.fillText('you never made it out.',W/2,H/2-10);
+  ctx.fillStyle='rgba(180,190,255,0.06)';for(let i=0;i<5;i++)ctx.fillRect(40+i*120,H/2+20,80,35);
+  ctx.fillStyle='rgba(200,210,255,0.4)';ctx.font='9px monospace';ctx.fillText('[ in the background — hospital lights ]',W/2,H/2+42);
+  ctx.fillStyle='#333';ctx.fillText('refresh to try again',W/2,H/2+70);
+  ctx.textAlign='left';
+}
+
+function drawPauseScreen(){
+  ctx.fillStyle='rgba(0,0,0,0.75)';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#ddd';ctx.font='bold 18px monospace';ctx.textAlign='center';ctx.fillText('PAUSED',W/2,H/2-8);
+  ctx.fillStyle='#555';ctx.font='10px monospace';ctx.fillText('ESC to continue',W/2,H/2+14);ctx.textAlign='left';
+}
+
+function loop(){requestAnimationFrame(loop);update();draw();}
+loop();
+</script>
